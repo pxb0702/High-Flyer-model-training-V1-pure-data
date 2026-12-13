@@ -40,6 +40,7 @@ from core.features import NUM_FEATURES, build_universe_dataset
 from core.metrics import calculate_performance_metrics
 from core.trainer import (
     DEFAULT_WALKFORWARD_FOLDS,
+    build_dynamic_prod_fold,
     compute_cross_sectional_metrics,
     predict_watchlist_walkforward,
     train_single_fold,
@@ -58,6 +59,8 @@ def main():
     parser.add_argument("--horizon", type=int, default=5)
     parser.add_argument("--entry_prob", type=float, default=0.54)
     parser.add_argument("--exit_prob", type=float, default=0.46)
+    parser.add_argument("--prod", action="store_true", help="Train dynamic monthly production checkpoint (prod_YYYYMM + prod_latest) without overwriting walk-forward fold1-3")
+    parser.add_argument("--as_of", type=str, default=None, help="Anchor date YYYY-MM-DD for dynamic --prod window (defaults to today)")
     args = parser.parse_args()
 
     console = Console()
@@ -113,9 +116,33 @@ def main():
         f"(shape={tuple(dataset.all_features.shape)}, seq_len={cfg.seq_len}) in {time.time() - t1:.1f}s"
     )
 
-    # 3. Purged Walk-Forward Training
-    console.print("[bold yellow]3/4 Training Purged Walk-Forward PyTorch models (IC-Aware Loss)...[/bold yellow]")
+    # 3. Training (Walk-Forward or Production Latest)
     ckpt_dir = os.path.join(DATA_DIR, "checkpoints")
+    if args.prod:
+        prod_fold = build_dynamic_prod_fold(args.as_of)
+        console.print(
+            f"[bold yellow]3/4 Training {prod_fold.name} (Train {prod_fold.train_start}~{prod_fold.train_end} "
+            f"| Val {prod_fold.val_start}~{prod_fold.val_end})...[/bold yellow]"
+        )
+        t_fold = time.time()
+        prod_res = train_single_fold(dataset, prod_fold, cfg, checkpoint_dir=ckpt_dir, verbose=True)
+        prod_res["elapsed_sec"] = round(time.time() - t_fold, 1)
+        prod_summary = {
+            "model_type": cfg.model_type,
+            "universe_index": cfg.universe_index,
+            "universe_stocks_loaded": len(panel),
+            "total_samples": int(len(dataset.y_alpha)),
+            "prod_fold": prod_res,
+        }
+        prod_summary_path = os.path.join(DATA_DIR, "prod_training_summary.json")
+        with open(prod_summary_path, "w", encoding="utf-8") as f:
+            json.dump(prod_summary, f, ensure_ascii=False, indent=2)
+        console.print(f"\n[bold green]Saved archive checkpoint -> {prod_res['checkpoint']}[/bold green]")
+        console.print(f"[bold green]Updated live alias -> {os.path.join(ckpt_dir, f'prod_latest_{cfg.model_type}.pt')}[/bold green]")
+        console.print(f"[bold green]Saved production summary -> {prod_summary_path}[/bold green]")
+        return
+
+    console.print("[bold yellow]3/4 Training Purged Walk-Forward PyTorch models (IC-Aware Loss)...[/bold yellow]")
     fold_results = []
     for fold in DEFAULT_WALKFORWARD_FOLDS:
         t_fold = time.time()

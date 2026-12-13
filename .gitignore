@@ -6,6 +6,13 @@ __pycache__/
 .venv
 .DS_Store
 Thumbs.db
+~$*
 
 # Raw downloaded market OHLCV CSV cache (~35 MB, auto-synced via train_and_eval.py)
 data/cache/
+
+# Runtime paper trading state, credentials & logs
+data/paper_config.json
+data/paper_portfolio.json
+data/notification_logs.json
+data/daily_closing_report_latest.md

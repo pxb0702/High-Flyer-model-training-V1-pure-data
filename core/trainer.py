@@ -5,9 +5,11 @@ with early stopping on Validation RankIC (Spearman).
 """
 
 from dataclasses import dataclass, asdict
+from datetime import datetime, timedelta
 import json
 import os
 import random
+import shutil
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -168,6 +170,97 @@ DEFAULT_WALKFORWARD_FOLDS: List[FoldSpec] = [
     FoldSpec("fold3_2025_2026", "2018-01-01", "2024-06-30", "2024-07-01", "2024-12-20", "2025-01-01", "2026-12-31"),
 ]
 
+PROD_LATEST_FOLD = FoldSpec(
+    name="prod_202612",
+    train_start="2018-01-01",
+    train_end="2026-06-30",
+    val_start="2026-07-01",
+    val_end="2026-12-01",
+    oos_start="2026-12-12",
+    oos_end="2028-12-31",
+)
+
+
+def build_dynamic_prod_fold(as_of_date: Optional[str] = None) -> FoldSpec:
+    """
+    Dynamically build a purged monthly production FoldSpec anchored to `as_of_date`:
+    - Val window: ~5 months ending 10 calendar days before `as_of_date` (strict >= 5-day label purge)
+    - Train window: 2018-01-01 up to the day before Val start
+    - Versioned tag: `prod_YYYYMM` (e.g., `prod_202612`, `prod_202701`)
+    """
+    ref_dt = datetime.strptime(as_of_date, "%Y-%m-%d") if as_of_date else datetime.now()
+    val_end_dt = ref_dt - timedelta(days=10)
+    val_start_dt = val_end_dt - timedelta(days=155)
+    train_end_dt = val_start_dt - timedelta(days=1)
+    tag = f"prod_{ref_dt.strftime('%Y%m')}"
+    return FoldSpec(
+        name=tag,
+        train_start="2018-01-01",
+        train_end=train_end_dt.strftime("%Y-%m-%d"),
+        val_start=val_start_dt.strftime("%Y-%m-%d"),
+        val_end=val_end_dt.strftime("%Y-%m-%d"),
+        oos_start=ref_dt.strftime("%Y-%m-%d"),
+        oos_end=(ref_dt + timedelta(days=730)).strftime("%Y-%m-%d"),
+    )
+
+
+def sync_checkpoints_registry(checkpoint_dir: str) -> List[Dict]:
+    """Scan all .pt checkpoints in `checkpoint_dir` and maintain `checkpoints_registry.json`."""
+    os.makedirs(checkpoint_dir, exist_ok=True)
+    registry_path = os.path.join(checkpoint_dir, "checkpoints_registry.json")
+    entries: List[Dict] = []
+
+    for fname in sorted(os.listdir(checkpoint_dir)):
+        if not fname.endswith(".pt"):
+            continue
+        fpath = os.path.join(checkpoint_dir, fname)
+        try:
+            ckpt = torch.load(fpath, map_location="cpu", weights_only=False)
+            fold = ckpt.get("fold", {})
+            val_m = ckpt.get("val_metrics", {})
+            cfg = ckpt.get("config", {})
+            mtype = cfg.get("model_type", "gru_attn")
+            tag = fname.replace(f"_{mtype}.pt", "").replace(".pt", "")
+            # Normalize fold1_2021_2022 -> fold1 etc. for short alias
+            short_alias = tag.split("_")[0] if tag.startswith("fold") else tag
+            mtime_str = datetime.fromtimestamp(os.path.getmtime(fpath)).strftime("%Y-%m-%d %H:%M:%S")
+            entries.append({
+                "tag": tag,
+                "short_alias": short_alias,
+                "filename": fname,
+                "model_type": mtype,
+                "alias_of": ckpt.get("alias_of", ""),
+                "train_start": fold.get("train_start", ""),
+                "train_end": fold.get("train_end", ""),
+                "val_start": fold.get("val_start", ""),
+                "val_end": fold.get("val_end", ""),
+                "oos_start": fold.get("oos_start", ""),
+                "val_ic": val_m.get("ic", 0.0),
+                "val_rank_ic": val_m.get("rank_ic", 0.0),
+                "q5_q1_spread_pct": val_m.get("q5_q1_spread_pct", 0.0),
+                "updated_at": ckpt.get("created_at", mtime_str),
+            })
+        except Exception:
+            continue
+
+    # Sort nicely: prod_latest first, then prod_YYYYMM desc, then fold3/2/1 desc
+    def _sort_key(e: Dict):
+        t = e["tag"]
+        if t == "prod_latest":
+            return (0, "")
+        if t.startswith("prod_"):
+            return (1, f"~{t}")  # reverse lexical via prefix trick below
+        return (2, t)
+
+    entries.sort(key=lambda e: (
+        0 if e["tag"] == "prod_latest" else (1 if e["tag"].startswith("prod_") else 2),
+        -(int("".join(filter(str.isdigit, e["tag"])) or 0)) if e["tag"].startswith("prod_") else e["tag"],
+    ))
+
+    with open(registry_path, "w", encoding="utf-8") as f:
+        json.dump(entries, f, ensure_ascii=False, indent=2)
+    return entries
+
 
 def _predict_dataset_indices(
     model: nn.Module,
@@ -280,22 +373,37 @@ def train_single_fold(
             print(
                 f"  [{fold.name}] Ep {epoch:02d}/{config.epochs} | Loss={avg_loss:.4f} "
                 f"| Val IC={val_m['ic']:+.4f} | RankIC={val_m['rank_ic']:+.4f} "
-                f"| Q5-Q1={val_m['q5_q1_spread_pct']:+.2f}%"
+                f"| Q5-Q1={val_m['q5_q1_spread_pct']:+.2f}%",
+                flush=True,
             )
 
         if no_improve >= config.patience:
             if verbose:
-                print(f"  [{fold.name}] Early stopping at epoch {epoch} (best Val RankIC={best_metrics.get('rank_ic', 0):+.4f})")
+                print(
+                    f"  [{fold.name}] Early stopping at epoch {epoch} (best Val RankIC={best_metrics.get('rank_ic', 0):+.4f})",
+                    flush=True,
+                )
             break
 
     os.makedirs(checkpoint_dir, exist_ok=True)
     ckpt_path = os.path.join(checkpoint_dir, f"{fold.name}_{config.model_type}.pt")
-    torch.save({
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    payload = {
         "model_state": best_state,
         "config": asdict(config),
         "fold": asdict(fold),
         "val_metrics": best_metrics,
-    }, ckpt_path)
+        "created_at": now_str,
+    }
+    torch.save(payload, ckpt_path)
+
+    if fold.name.startswith("prod_") and fold.name != "prod_latest":
+        latest_path = os.path.join(checkpoint_dir, f"prod_latest_{config.model_type}.pt")
+        latest_payload = dict(payload)
+        latest_payload["alias_of"] = fold.name
+        torch.save(latest_payload, latest_path)
+
+    sync_checkpoints_registry(checkpoint_dir)
 
     return {
         "fold": fold.name,

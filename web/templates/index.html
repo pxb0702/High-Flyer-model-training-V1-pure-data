@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>幻方纯数据全池量化终端 (Port 5004)</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --card: #111a2e;
+      --card2: #16223b;
+      --border: #233354;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --red: #ef4444;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1420px; margin: 0 auto; padding: 16px 20px 36px; }
+    .topbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--border);
+    }
+    .brand h1 { margin: 0; font-size: 18px; display: flex; align-items: center; gap: 8px; }
+    .brand .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px;
+      border-radius: 999px; font-size: 11px; border: 1px solid var(--border); background: var(--card2);
+    }
+    .badge.ok { border-color: rgba(34,197,94,0.45); color: #4ade80; }
+    .badge.warn { border-color: rgba(245,158,11,0.45); color: #fbbf24; }
+    .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+    button {
+      cursor: pointer; border: 1px solid var(--border); background: var(--card2); color: var(--text);
+      padding: 7px 12px; border-radius: 8px; font-size: 12px; font-weight: 600; transition: 0.15s;
+    }
+    button:hover { border-color: var(--accent); color: #fff; }
+    button.primary { background: #0284c7; border-color: #0284c7; color: #fff; }
+    button.primary:hover { background: #0369a1; }
+    button.success { background: #15803d; border-color: #16a34a; color: #fff; }
+    button.success:hover { background: #166534; }
+    button.danger { background: rgba(239,68,68,0.12); border-color: rgba(239,68,68,0.4); color: #f87171; }
+    button:disabled { opacity: 0.55; cursor: wait; }
+
+    .kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
+    @media (max-width: 1000px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+    .kpi {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+    }
+    .kpi .lbl { color: var(--muted); font-size: 11px; }
+    .kpi .val { font-size: 20px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .kpi .hint { color: var(--muted); font-size: 11px; margin-top: 3px; }
+    .pos { color: #f87171; } /* A-share red=up */
+    .neg { color: #4ade80; } /* A-share green=down */
+    .up-pnl { color: #f87171; }
+    .dn-pnl { color: #4ade80; }
+
+    .grid-2 { display: grid; grid-template-columns: 1.45fr 1fr; gap: 14px; margin-bottom: 14px; }
+    @media (max-width: 1100px) { .grid-2 { grid-template-columns: 1fr; } }
+    .panel {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+      margin-bottom: 14px;
+    }
+    .panel-hdr {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 8px; margin-bottom: 10px;
+    }
+    .panel-hdr h2 { margin: 0; font-size: 14px; }
+
+    .form-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    @media (max-width: 900px) { .form-grid { grid-template-columns: repeat(2, 1fr); } }
+    label.field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); }
+    input, select {
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 5px 8px; font-size: 12px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+    th, td { padding: 7px 8px; border-bottom: 1px solid rgba(35,51,84,0.65); text-align: right; white-space: nowrap; }
+    th { color: var(--muted); font-weight: 600; background: var(--card2); position: sticky; top: 0; }
+    th:first-child, td:first-child, th.left, td.left { text-align: left; }
+    tr.watch-row { background: rgba(245,158,11,0.08); }
+    tr.held-row { background: rgba(56,189,248,0.08); }
+    .scroll-box { max-height: 390px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+    .bar-bg { width: 72px; height: 6px; background: var(--bg); border-radius: 4px; overflow: hidden; display: inline-block; vertical-align: middle; }
+    .bar-fill { height: 100%; background: var(--accent); }
+    .tabs { display: flex; gap: 6px; }
+    .tab-btn { padding: 4px 10px; font-size: 11px; border-radius: 6px; }
+    .tab-btn.active { background: var(--accent); color: #0b1220; border-color: var(--accent); }
+    .toast {
+      position: fixed; right: 18px; bottom: 18px; z-index: 50; background: var(--card2);
+      border: 1px solid var(--accent); color: var(--text); padding: 10px 14px; border-radius: 8px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.45); display: none; max-width: 380px;
+    }
+    pre.md-box {
+      white-space: pre-wrap; background: var(--bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 10px; font-size: 12px; max-height: 240px; overflow: auto; margin: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div class="brand">
+        <h1>
+          🧠 幻方纯数据全池量化终端
+          <span class="badge ok" id="sched-badge">后台监听中</span>
+          <span class="badge" id="ckpt-badge">权重: prod_latest</span>
+        </h1>
+        <div class="sub">
+          全池 302 股自主筛选（沪深 300 + 9 只自选股） · ¥1,000,000 共享资金池 · 单股投入上限 ¥400,000 · 严格 T+1 与税费滑点
+        </div>
+      </div>
+      <div class="btns">
+        <button id="btn-scan" onclick="runScan()">🔍 仅刷新全池排名</button>
+        <button id="btn-rebal" class="primary" onclick="runRebalance()">⚡ 立即模型自主调仓</button>
+        <button id="btn-report" class="success" onclick="runReport()">📊 生成闭市日报+微信</button>
+        <button class="danger" onclick="resetPortfolio()">↺ 重置100万账户</button>
+      </div>
+    </div>
+
+    <!-- KPI Cards -->
+    <div class="kpis">
+      <div class="kpi">
+        <div class="lbl">总资产（初始 ¥1,000,000）</div>
+        <div class="val" id="k-equity">¥1,000,000.00</div>
+        <div class="hint" id="k-date">数据日期: -</div>
+      </div>
+      <div class="kpi">
+        <div class="lbl">累计总盈亏 / 收益率</div>
+        <div class="val" id="k-pnl">+¥0.00 (0.00%)</div>
+        <div class="hint" id="k-realized">已实现: ¥0.00 | 手续费: ¥0.00</div>
+      </div>
+      <div class="kpi">
+        <div class="lbl">持仓市值 / 仓位比例</div>
+        <div class="val" id="k-mv">¥0.00 (0.0%)</div>
+        <div class="hint" id="k-cash">可用现金: ¥1,000,000.00</div>
+      </div>
+      <div class="kpi">
+        <div class="lbl">当前持仓槽位</div>
+        <div class="val" id="k-slots">0 / 4 只</div>
+        <div class="hint" id="k-cap">单股上限: ¥400,000</div>
+      </div>
+      <div class="kpi">
+        <div class="lbl">自动调度与最近检查</div>
+        <div class="val" style="font-size:15px" id="k-sched">-</div>
+        <div class="hint" id="k-next">14:50 尾盘自主调仓 | 盘中每小时风控</div>
+      </div>
+    </div>
+
+    <!-- Config & WeChat Row -->
+    <div class="grid-2">
+      <div class="panel">
+        <div class="panel-hdr">
+          <h2>⚙️ 全池组合策略参数与版本归档切换</h2>
+          <div class="btns">
+            <button id="btn-retrain" onclick="triggerRetrain()">🔄 立即重训并归档新版</button>
+            <button class="primary" onclick="saveParams()">保存策略参数</button>
+          </div>
+        </div>
+        <div class="form-grid">
+          <label class="field" style="grid-column: span 2;">
+            使用模型权重（自动按年月归档）
+            <select id="p-ckpt">
+              <option value="prod_latest">prod_latest (最新别名)</option>
+              <option value="fold3">fold3 (截至 2024-06)</option>
+            </select>
+          </label>
+          <label class="field">月末自动重训
+            <select id="p-autoretrain">
+              <option value="true">开启 (月末周末)</option>
+              <option value="false">关闭</option>
+            </select>
+          </label>
+          <label class="field">大盘MA20择时限仓
+            <select id="p-ma20">
+              <option value="true">开启 (跌破MA20限仓)</option>
+              <option value="false">关闭</option>
+            </select>
+          </label>
+          <label class="field">跌破MA20限仓数(1~4)<input id="p-bearmp" type="number" min="1" max="10" /></label>
+          <label class="field">牛市最大持股(2~10)<input id="p-maxpos" type="number" min="2" max="10" /></label>
+          <label class="field">单股投入上限(元, ≤40万)<input id="p-maxcap" type="number" max="400000" step="10000" /></label>
+          <label class="field">买入门槛(前% 如0.10)<input id="p-entpct" type="number" step="0.01" /></label>
+          <label class="field">换出排名(跌出前% 如0.25)<input id="p-extpct" type="number" step="0.01" /></label>
+          <label class="field">硬止损比例(如0.08)<input id="p-sl" type="number" step="0.01" /></label>
+          <label class="field">波段止盈(如0.18)<input id="p-tp" type="number" step="0.01" /></label>
+          <label class="field">最长持股交易日<input id="p-maxhold" type="number" min="1" max="60" /></label>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-hdr">
+          <h2>💬 微信推送配置（前缀 [幻方纯数据V1+模型标签]）</h2>
+          <div class="btns">
+            <button onclick="saveWechat()">保存配置</button>
+            <button class="success" onclick="testWechat()">测试推送</button>
+          </div>
+        </div>
+        <div class="form-grid" style="grid-template-columns: 1fr 1.6fr 0.8fr;">
+          <label class="field">
+            通道
+            <select id="w-provider">
+              <option value="serverchan">Server酱</option>
+              <option value="pushplus">PushPlus</option>
+              <option value="wecom">企业微信</option>
+            </select>
+          </label>
+          <label class="field">SendKey / Token / Webhook<input id="w-key" type="password" placeholder="自动继承现有配置" /></label>
+          <label class="field">
+            状态
+            <select id="w-enabled">
+              <option value="true">已启用</option>
+              <option value="false">已关闭</option>
+            </select>
+          </label>
+        </div>
+        <div style="margin-top:8px;font-size:11px;color:var(--muted);" id="w-last">最近推送: -</div>
+      </div>
+    </div>
+
+    <!-- Open Positions -->
+    <div class="panel">
+      <div class="panel-hdr">
+        <h2>📌 当前持仓明细（共享 100 万池 · 严格单股 ≤ 40 万 · T+1 解锁）</h2>
+        <span class="badge" id="pos-count-badge">0 支持仓</span>
+      </div>
+      <div class="scroll-box" style="max-height:260px;">
+        <table>
+          <thead>
+            <tr>
+              <th>代码</th><th class="left">名称</th><th>买入日</th><th>持股(可卖)</th>
+              <th>成本价</th><th>现价</th><th>当日涨跌</th><th>持仓市值</th>
+              <th>40万上限占用</th><th>浮动盈亏</th><th>全池当前排名</th><th>α / P</th><th>止损参考</th>
+            </tr>
+          </thead>
+          <tbody id="pos-tbody">
+            <tr><td colspan="13" style="text-align:center;color:var(--muted);">当前空仓，点击上方“🔍 仅刷新全池排名”或“⚡ 立即模型自主调仓”开始</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Universe Live Rankings -->
+    <div class="panel">
+      <div class="panel-hdr">
+        <h2>🏆 全池实时截面打分榜（高亮 ★ 为你的 9 只自选股）</h2>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <input id="rk-search" type="text" placeholder="搜索代码或名称..." oninput="renderRankings()" style="width:150px;" />
+          <div class="tabs">
+            <button class="tab-btn active" onclick="setRankFilter('all', this)">全部榜单</button>
+            <button class="tab-btn" onclick="setRankFilter('watch', this)">★ 只看9只自选</button>
+            <button class="tab-btn" onclick="setRankFilter('top10', this)">Top 10% 候选</button>
+          </div>
+        </div>
+      </div>
+      <div class="scroll-box">
+        <table>
+          <thead>
+            <tr>
+              <th>排名</th><th>前%</th><th>代码</th><th class="left">名称</th>
+              <th>最新价</th><th>当日涨跌</th><th>预期 Alpha</th><th>跑赢概率</th><th>操作状态</th>
+            </tr>
+          </thead>
+          <tbody id="rk-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Trades & Reports -->
+    <div class="grid-2">
+      <div class="panel">
+        <div class="panel-hdr"><h2>🧾 模拟成交流水</h2></div>
+        <div class="scroll-box" style="max-height:250px;">
+          <table>
+            <thead>
+              <tr><th>时间</th><th>方向</th><th>代码</th><th class="left">名称</th><th>股数</th><th>成交价</th><th>金额</th><th>净盈亏</th><th class="left">原因</th></tr>
+            </thead>
+            <tbody id="tr-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-hdr"><h2>📋 最新闭市汇报表 & 推送记录</h2></div>
+        <pre class="md-box" id="report-md">暂无闭市汇报，可点击上方“📊 生成闭市日报+微信”立即生成。</pre>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    let latestState = null;
+    let rankFilter = 'all';
+
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.display = 'block';
+      setTimeout(() => { el.style.display = 'none'; }, 3800);
+    }
+
+    function fmtMoney(v) {
+      return '¥' + Number(v || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function setRankFilter(mode, btn) {
+      rankFilter = mode;
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderRankings();
+    }
+
+    function renderRankings() {
+      const tbody = document.getElementById('rk-tbody');
+      if (!latestState) return;
+      const p = latestState.portfolio;
+      const heldSet = new Set((p.positions || []).map(x => x.code));
+      const kw = (document.getElementById('rk-search').value || '').trim().toLowerCase();
+      let rows = p.latest_rankings || [];
+      if (rankFilter === 'watch') rows = rows.filter(r => r.is_watchlist);
+      if (rankFilter === 'top10') rows = rows.filter(r => r.top_pct <= 10.0);
+      if (kw) rows = rows.filter(r => r.code.includes(kw) || (r.name || '').toLowerCase().includes(kw));
+
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--muted);">暂无排名数据，请点击“🔍 仅刷新全池排名”</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = rows.map(r => {
+        const cls = heldSet.has(r.code) ? 'held-row' : (r.is_watchlist ? 'watch-row' : '');
+        const chgCls = r.pct_change > 0 ? 'pos' : (r.pct_change < 0 ? 'neg' : '');
+        const status = heldSet.has(r.code)
+          ? '<span class="badge ok">已持仓</span>'
+          : (r.top_pct <= 10 ? '<span class="badge warn">Top10% 候选</span>' : '观察');
+        return `<tr class="${cls}">
+          <td>#${r.rank}</td>
+          <td>${r.top_pct.toFixed(1)}%</td>
+          <td>${r.code}</td>
+          <td class="left">${r.name} ${r.is_watchlist ? '★' : ''}</td>
+          <td>${r.close.toFixed(2)}</td>
+          <td class="${chgCls}">${r.pct_change >= 0 ? '+' : ''}${r.pct_change.toFixed(2)}%</td>
+          <td>${r.pred_alpha >= 0 ? '+' : ''}${r.pred_alpha.toFixed(4)}</td>
+          <td>${(r.pred_prob * 100).toFixed(2)}%</td>
+          <td>${status}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    function renderState(data) {
+      latestState = data;
+      const p = data.portfolio;
+      const s = p.summary;
+      const sp = p.strategy_params;
+      const sc = p.scheduler;
+
+      document.getElementById('ckpt-badge').textContent = `权重: ${s.ckpt_name || sp.ckpt_mode}`;
+      document.getElementById('sched-badge').textContent = sc.active ? (sc.in_trading_hours ? '盘中自动监听中' : '后台待命(闭市)') : '未运行';
+
+      document.getElementById('k-equity').textContent = fmtMoney(s.total_equity);
+      document.getElementById('k-date').textContent = `行情日: ${s.market_date || '-'} | 全池: ${s.pool_size || 0} 只`;
+
+      const pnlEl = document.getElementById('k-pnl');
+      pnlEl.textContent = `${s.total_pnl >= 0 ? '+' : ''}${fmtMoney(s.total_pnl)} (${s.total_return_pct >= 0 ? '+' : ''}${s.total_return_pct.toFixed(2)}%)`;
+      pnlEl.className = 'val ' + (s.total_pnl >= 0 ? 'up-pnl' : 'dn-pnl');
+      document.getElementById('k-realized').textContent = `已实现: ${s.realized_pnl >= 0 ? '+' : ''}${fmtMoney(s.realized_pnl)} | 税费: ${fmtMoney(s.total_fees)}`;
+
+      document.getElementById('k-mv').textContent = `${fmtMoney(s.market_value)} (${s.position_ratio_pct.toFixed(1)}%)`;
+      document.getElementById('k-cash').textContent = `可用现金: ${fmtMoney(s.cash)}`;
+      const effMax = s.effective_max_positions || s.max_positions;
+      const rgNote = sp.regime_ma20_enabled !== false
+        ? (s.regime_above_ma20 !== false
+            ? `MA20之上 (${Number(s.regime_bias_pct || 0) >= 0 ? '+' : ''}${Number(s.regime_bias_pct || 0).toFixed(2)}%)`
+            : `跌破MA20限仓 (${Number(s.regime_bias_pct || 0).toFixed(2)}%)`)
+        : '择时关闭';
+      document.getElementById('k-slots').textContent = `${s.holding_count} / ${effMax} 只`;
+      document.getElementById('k-cap').textContent = `${rgNote} | 单股≤¥${(Number(s.max_per_stock_cash)/10000).toFixed(0)}万`;
+      document.getElementById('k-sched').textContent = sc.last_hourly_check || '待首次扫描';
+      const rt = sc.retrain_status || {};
+      document.getElementById('k-next').textContent = rt.running
+        ? `⏳ ${rt.last_message}`
+        : `月末自动重训: ${sp.auto_monthly_retrain !== false ? '开启' : '关闭'} (已更新至 ${sc.last_retrain_month || '-'})`;
+
+      // Populate dynamic checkpoints dropdown
+      const ckptSel = document.getElementById('p-ckpt');
+      const ckpts = data.checkpoints || [];
+      if (ckpts.length) {
+        ckptSel.innerHTML = ckpts.map(c => {
+          const val = c.tag.startsWith('fold') ? c.short_alias : c.tag;
+          const aliasNote = c.alias_of ? `→${c.alias_of}` : '';
+          const ric = c.val_rank_ic !== undefined ? `RankIC ${Number(c.val_rank_ic) >= 0 ? '+' : ''}${Number(c.val_rank_ic).toFixed(4)}` : '';
+          return `<option value="${val}">${c.tag}${aliasNote} (${c.train_start}~${c.train_end} | ${ric})</option>`;
+        }).join('');
+      }
+
+      // Fill params
+      ckptSel.value = sp.ckpt_mode;
+      document.getElementById('p-autoretrain').value = String(sp.auto_monthly_retrain !== false);
+      document.getElementById('p-ma20').value = String(sp.regime_ma20_enabled !== false);
+      document.getElementById('p-bearmp').value = sp.bear_max_positions || 2;
+      document.getElementById('p-maxpos').value = sp.max_positions;
+      document.getElementById('p-maxcap').value = sp.max_per_stock_cash;
+      document.getElementById('p-entpct').value = sp.entry_top_pct;
+      document.getElementById('p-extpct').value = sp.exit_rank_pct;
+      document.getElementById('p-sl').value = sp.stop_loss_pct;
+      document.getElementById('p-tp').value = sp.take_profit_pct;
+      document.getElementById('p-maxhold').value = sp.max_holding_days;
+
+      // WeChat
+      const wc = data.wechat || {};
+      document.getElementById('w-provider').value = wc.provider || 'serverchan';
+      document.getElementById('w-enabled').value = String(wc.enabled !== false);
+      const keyVal = wc.provider === 'pushplus' ? wc.pushplus_token : (wc.provider === 'wecom' ? wc.wecom_webhook : wc.serverchan_key);
+      if (keyVal) document.getElementById('w-key').value = keyVal;
+      const logs = data.notifications || [];
+      if (logs.length) {
+        document.getElementById('w-last').textContent = `最近推送 (${logs[0].timestamp}): ${logs[0].title} [${logs[0].status}]`;
+      }
+
+      // Open positions
+      const posBody = document.getElementById('pos-tbody');
+      const posList = p.positions || [];
+      document.getElementById('pos-count-badge').textContent = `${posList.length} 支持仓`;
+      if (!posList.length) {
+        posBody.innerHTML = '<tr><td colspan="13" style="text-align:center;color:var(--muted);">当前空仓（现金 100%）</td></tr>';
+      } else {
+        posBody.innerHTML = posList.map(r => {
+          const chgCls = r.pct_change > 0 ? 'pos' : (r.pct_change < 0 ? 'neg' : '');
+          const uCls = r.unrealized_pnl >= 0 ? 'up-pnl' : 'dn-pnl';
+          return `<tr>
+            <td>${r.code}</td>
+            <td class="left">${r.name} ${r.is_watchlist ? '★' : ''}</td>
+            <td>${r.entry_date}</td>
+            <td>${r.shares_held} (${r.shares_available})</td>
+            <td>${Number(r.entry_price).toFixed(2)}</td>
+            <td>${Number(r.last_price).toFixed(2)}</td>
+            <td class="${chgCls}">${r.pct_change >= 0 ? '+' : ''}${Number(r.pct_change).toFixed(2)}%</td>
+            <td>${fmtMoney(r.market_value)}</td>
+            <td>
+              <div class="bar-bg"><div class="bar-fill" style="width:${Math.min(100, r.cap_usage_pct)}%"></div></div>
+              ${r.cap_usage_pct.toFixed(0)}%
+            </td>
+            <td class="${uCls}">${r.unrealized_pnl >= 0 ? '+' : ''}${Number(r.unrealized_pnl).toFixed(0)} (${r.unrealized_pct >= 0 ? '+' : ''}${r.unrealized_pct.toFixed(2)}%)</td>
+            <td>#${r.current_rank || '-'} (${r.current_top_pct || '-'}%)</td>
+            <td>${Number(r.pred_alpha || 0) >= 0 ? '+' : ''}${Number(r.pred_alpha || 0).toFixed(3)} / ${(Number(r.pred_prob || 0)*100).toFixed(1)}%</td>
+            <td>¥${Number(r.trailing_stop_price || 0).toFixed(2)}</td>
+          </tr>`;
+        }).join('');
+      }
+
+      // Trades
+      const trBody = document.getElementById('tr-tbody');
+      const trs = p.trades || [];
+      trBody.innerHTML = trs.length ? trs.map(t => {
+        const aCls = t.action === 'BUY' ? 'pos' : 'neg';
+        const pStr = t.action === 'SELL' ? `${t.net_pnl >= 0 ? '+' : ''}${t.net_pnl.toFixed(0)} (${t.return_pct >= 0 ? '+' : ''}${t.return_pct.toFixed(2)}%)` : '-';
+        return `<tr>
+          <td>${(t.timestamp || '').slice(5, 16)}</td>
+          <td class="${aCls}">${t.action}</td>
+          <td>${t.code}</td>
+          <td class="left">${t.name}</td>
+          <td>${t.shares}</td>
+          <td>${Number(t.price).toFixed(2)}</td>
+          <td>¥${Number(t.amount).toLocaleString()}</td>
+          <td>${pStr}</td>
+          <td class="left">${t.reason}</td>
+        </tr>`;
+      }).join('') : '<tr><td colspan="9" style="text-align:center;color:var(--muted);">暂无成交记录</td></tr>';
+
+      // Latest report
+      const rps = p.daily_reports || [];
+      if (rps.length && rps[0].markdown) {
+        document.getElementById('report-md').textContent = rps[0].markdown;
+      }
+
+      renderRankings();
+    }
+
+    async function fetchStatus() {
+      const r = await fetch('/api/paper/status');
+      renderState(await r.json());
+    }
+
+    async function runScan() {
+      const btn = document.getElementById('btn-scan');
+      btn.disabled = true;
+      try {
+        const r = await fetch('/api/paper/scan', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+        const d = await r.json();
+        await fetchStatus();
+        toast(d.skipped ? d.reason : `已刷新全池 ${d.portfolio.summary.pool_size} 股实时排名`);
+      } finally { btn.disabled = false; }
+    }
+
+    async function runRebalance() {
+      const btn = document.getElementById('btn-rebal');
+      btn.disabled = true;
+      try {
+        const r = await fetch('/api/paper/rebalance', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+        const d = await r.json();
+        await fetchStatus();
+        const cnt = (d.executed_trades || []).length;
+        toast(d.skipped ? d.reason : `调仓完成：成交 ${cnt} 笔，总资产 ${fmtMoney(d.portfolio.summary.total_equity)}`);
+      } finally { btn.disabled = false; }
+    }
+
+    async function runReport() {
+      const btn = document.getElementById('btn-report');
+      btn.disabled = true;
+      try {
+        const r = await fetch('/api/paper/report', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({send_wechat:true}) });
+        const d = await r.json();
+        await fetchStatus();
+        toast(d.skipped ? d.reason : '闭市汇总日报已生成并尝试推送微信');
+      } finally { btn.disabled = false; }
+    }
+
+    async function saveParams() {
+      const payload = {
+        ckpt_mode: document.getElementById('p-ckpt').value,
+        auto_monthly_retrain: document.getElementById('p-autoretrain').value === 'true',
+        regime_ma20_enabled: document.getElementById('p-ma20').value === 'true',
+        bear_max_positions: Number(document.getElementById('p-bearmp').value),
+        max_positions: Number(document.getElementById('p-maxpos').value),
+        max_per_stock_cash: Number(document.getElementById('p-maxcap').value),
+        entry_top_pct: Number(document.getElementById('p-entpct').value),
+        exit_rank_pct: Number(document.getElementById('p-extpct').value),
+        stop_loss_pct: Number(document.getElementById('p-sl').value),
+        take_profit_pct: Number(document.getElementById('p-tp').value),
+        max_holding_days: Number(document.getElementById('p-maxhold').value),
+      };
+      await fetch('/api/paper/params', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
+      await fetchStatus();
+      toast('策略参数已保存（单股硬上限 ≤ ¥400,000）');
+    }
+
+    async function triggerRetrain() {
+      if (!confirm('将按当前最新日期在后台重训并生成带年月版本号的新归档权重（约 8~12 分钟，不阻塞页面），确定启动吗？')) return;
+      const btn = document.getElementById('btn-retrain');
+      btn.disabled = true;
+      try {
+        const r = await fetch('/api/paper/retrain', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({force:true}) });
+        const d = await r.json();
+        await fetchStatus();
+        toast(d.started ? d.message : d.reason);
+      } finally { btn.disabled = false; }
+    }
+
+    async function saveWechat() {
+      const prov = document.getElementById('w-provider').value;
+      const key = document.getElementById('w-key').value;
+      const enabled = document.getElementById('w-enabled').value === 'true';
+      const payload = { provider: prov, enabled };
+      if (prov === 'serverchan') payload.serverchan_key = key;
+      else if (prov === 'pushplus') payload.pushplus_token = key;
+      else payload.wecom_webhook = key;
+      await fetch('/api/wechat/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
+      await fetchStatus();
+      toast('微信推送配置已保存');
+    }
+
+    async function testWechat() {
+      const r = await fetch('/api/wechat/test', { method: 'POST' });
+      const d = await r.json();
+      await fetchStatus();
+      toast(`测试推送: ${d.result.detail}`);
+    }
+
+    async function resetPortfolio() {
+      if (!confirm('确定清空当前持仓并重置为 ¥1,000,000 现金吗？')) return;
+      await fetch('/api/paper/reset', { method: 'POST' });
+      await fetchStatus();
+      toast('已重置为 ¥1,000,000 初始现金');
+    }
+
+    fetchStatus();
+    setInterval(fetchStatus, 30000);
+  </script>
+</body>
+</html>
